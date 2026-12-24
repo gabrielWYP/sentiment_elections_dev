@@ -4,6 +4,7 @@ Extrae videos por búsqueda y extrae comentarios
 """
 
 import logging
+import re
 import yt_dlp
 import threading
 from datetime import datetime, timedelta
@@ -133,6 +134,54 @@ class YouTubeScraper:
         
         return videos
     
+    @staticmethod
+    def _parse_votes(raw_votes) -> int:
+        if raw_votes is None or raw_votes == "":
+            return 0
+        if isinstance(raw_votes, (int, float)):
+            return int(raw_votes)
+
+        text = str(raw_votes).strip().lower()
+        if not text:
+            return 0
+
+        multipliers = [
+            ("mil", 1_000),
+            ("k", 1_000),
+            ("m", 1_000_000),
+        ]
+        for suffix, mult in multipliers:
+            if text.endswith(suffix):
+                num_part = text[: -len(suffix)].strip().replace(",", ".")
+                try:
+                    return int(float(num_part) * mult)
+                except ValueError:
+                    return 0
+
+        digits = re.sub(r"[,\s]", "", text)
+        try:
+            return int(float(digits))
+        except ValueError:
+            return 0
+
+    @staticmethod
+    def _parse_timestamp(raw_comment: Dict) -> datetime:
+        time_parsed = raw_comment.get('time_parsed')
+        if isinstance(time_parsed, (int, float)):
+            try:
+                return datetime.fromtimestamp(time_parsed)
+            except (OSError, OverflowError, ValueError):
+                pass
+
+        timestamp = raw_comment.get('time_text', '')
+        if isinstance(timestamp, str) and timestamp:
+            try:
+                return datetime.fromtimestamp(int(timestamp))
+            except (OSError, OverflowError, ValueError):
+                pass
+
+        return datetime.now()
+
     def extract_comments(
         self,
         video_id: str,
@@ -199,30 +248,18 @@ class YouTubeScraper:
                             logger.debug("Comentario descartado (validación fallida)")
                             continue
                         
-                        # Convertir timestamp
-                        timestamp = raw_comment.get('time_text', '')
-                        try:
-                            if isinstance(timestamp, str) and timestamp:
-                                try:
-                                    ts = datetime.fromtimestamp(int(timestamp))
-                                except:
-                                    ts = datetime.now()
-                            else:
-                                ts = datetime.now()
-                        except:
-                            ts = datetime.now()
+                        ts = self._parse_timestamp(raw_comment)
                         
-                        # Crear objeto Comment
                         comment = Comment(
                             comment_id=raw_comment.get('cid', f"unknown_{comment_count}"),
                             text=cleaned_text,
                             author=raw_comment.get('author', 'Anonymous'),
-                            author_id=raw_comment.get('channel_id', ''),
+                            author_id=raw_comment.get('channel') or raw_comment.get('channel_id', ''),
                             timestamp=ts,
-                            likes=int(raw_comment.get('votes', 0)) if raw_comment.get('votes') else 0,
+                            likes=self._parse_votes(raw_comment.get('votes', 0)),
                             video_id=video_id,
                             video_title=video_title,
-                            is_reply=bool(raw_comment.get('reply_count', 0) or False),
+                            is_reply=bool(raw_comment.get('reply', False) or raw_comment.get('reply_count', 0)),
                             parent_comment_id=None,
                             language=language
                         )
@@ -238,10 +275,16 @@ class YouTubeScraper:
                         logger.debug(f"Error procesando comentario: {e}")
                         continue
                 
-                logger.info(
-                    f"✅ Thread completado: {comment_count} comentarios extraídos, "
-                    f"{filtered_count} descartados"
-                )
+                if comment_count == 0 and filtered_count == 0:
+                    logger.warning(
+                        f"⚠️ 0 comentarios crudos obtenidos para {video_id} "
+                        "(posible cambio de layout en YouTube o comentarios deshabilitados)"
+                    )
+                else:
+                    logger.info(
+                        f"✅ Thread completado: {comment_count} comentarios extraídos, "
+                        f"{filtered_count} descartados"
+                    )
             
             except Exception as e:
                 logger.error(f"Error en thread de extracción: {e}")

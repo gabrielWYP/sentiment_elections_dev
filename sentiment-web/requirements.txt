@@ -12,8 +12,8 @@ oracledb
 sqlalchemy==2.0.23
 
 # YouTube & Web Scraping
-yt-dlp>=2024.11.0  # Versión reciente, actualizado regularmente
-youtube-comment-downloader>=0.1.9  # Extracción de comentarios de YouTube
+yt-dlp>=2026.3.13  # Versión reciente, actualizado regularmente
+youtube-comment-downloader>=0.1.84  # Extracción de comentarios de YouTube
 requests==2.31.0
 
 # Data Processing
